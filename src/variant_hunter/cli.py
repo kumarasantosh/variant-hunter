@@ -265,6 +265,7 @@ def scan_command(
 @app.command("triage")
 def triage_command(
     ctx: typer.Context,
+    finding: Annotated[int | None, typer.Option("--finding", help="One finding id")] = None,
     limit: Annotated[int, typer.Option(min=1)] = 50,
     yes: Annotated[bool, typer.Option("--yes", help="Approve paid API calls")] = False,
 ) -> None:
@@ -273,7 +274,7 @@ def triage_command(
     conn = connect(config.db_path)
     counts: Counter[str] = Counter()
     try:
-        rows = triage.waiting(conn, limit)
+        rows = triage.waiting(conn, limit, finding)
         llm = _llm(config, len(rows), yes)
         for package_id in dict.fromkeys(row["package_id"] for row in rows):
             batch = [row for row in rows if row["package_id"] == package_id]

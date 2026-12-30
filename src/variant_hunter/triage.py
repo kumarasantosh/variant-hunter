@@ -75,11 +75,20 @@ def triage_one(llm: LLM, folder: Path, units: dict[str, Unit], finding: sqlite3.
         return Decision("needs_human", str(error), None)
 
 
-def waiting(conn: sqlite3.Connection, limit: int) -> list[sqlite3.Row]:
+def waiting(
+    conn: sqlite3.Connection, limit: int, finding_id: int | None = None
+) -> list[sqlite3.Row]:
     """Untriaged candidates in fingerprint order, which is a stable random sample.
 
     Bugs that OSV already lists come later: they are not new, so they are less urgent.
+    A finding_id picks just that one, even to re-check a candidate on its own.
     """
+    if finding_id is not None:
+        query = (
+            "SELECT f.*, p.name AS package, p.version FROM finding f JOIN package p"
+            " ON p.id = f.package_id WHERE f.id = ? AND f.state = 'candidate'"
+        )
+        return list(conn.execute(query, (finding_id,)))
     query = (
         "SELECT f.*, p.name AS package, p.version FROM finding f JOIN package p"
         " ON p.id = f.package_id WHERE f.state = 'candidate' AND f.triage_json IS NULL"
