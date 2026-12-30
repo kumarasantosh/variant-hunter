@@ -3,6 +3,7 @@
 import sqlite3
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Annotated
 
@@ -448,7 +449,6 @@ def eval_command(ctx: typer.Context) -> None:
     """Rule-level held-out eval: do the learned rules flag vulnerable, not fixed, versions?"""
     config: Config = ctx.obj
     conn = connect(config.db_path)
-    root = config.data_dir / "corpus"
     client = Client(config.data_dir / "cache")
     try:
         learned = scan.accepted_rules(conn)
@@ -458,7 +458,7 @@ def eval_command(ctx: typer.Context) -> None:
             typer.echo("No held-out packages resolved on PyPI; nothing to evaluate", err=True)
             raise typer.Exit(1)
         learned_flags, baseline_flags, more = evaluate.evaluate_all(
-            client, root, learned, baseline, chosen
+            partial(evaluate.rule_eval, client, config.data_dir), learned, baseline, chosen
         )
         skipped += more
     except (LookupError, SemgrepError) as error:
@@ -470,19 +470,23 @@ def eval_command(ctx: typer.Context) -> None:
         evaluate.score("learned rules", learned_flags),
         evaluate.score("baseline", baseline_flags),
     ]
-    typer.echo(f"Held-out packages evaluated: {len(learned_flags)}")
+    typer.echo(f"Held-out advisories evaluated: {len(learned_flags)}, skipped: {len(skipped)}")
     for card in cards:
-        det, fp = card.detection, card.false_positive
-        typer.echo(
-            f"  {card.name:14} detection {det.hits}/{det.total}"
-            f" ({det.rate:.0%}, 95% CI {det.low:.0%}-{det.high:.0%})  "
-            f"false positives {fp.hits}/{fp.total} ({fp.rate:.0%}, CI {fp.low:.0%}-{fp.high:.0%})"
-        )
-    typer.echo("Per package (learned): vuln/fixed flagged")
-    for flag in learned_flags:
-        vuln = "yes" if flag.vulnerable_hit else "no"
-        fixed = "yes" if flag.fixed_hit else "no"
-        typer.echo(f"  {flag.package:22} vuln={vuln:3} fixed={fixed}")
+        typer.echo(f"  {card.name}")
+        for label, band in (
+            ("found at the bug", card.detection),
+            ("still flagged after the fix", card.still_flagged),
+            ("tells old from fixed", card.separated),
+        ):
+            typer.echo(
+                f"    {label:28} {band.hits}/{band.total}"
+                f"  {band.rate:.0%} (95% CI {band.low:.0%}-{band.high:.0%})"
+            )
+    typer.echo("Per advisory: learned old/fixed, baseline old/fixed, learned matches elsewhere")
+    for mine, other in zip(learned_flags, baseline_flags, strict=True):
+        marks = [mine.vulnerable_hit, mine.fixed_hit, other.vulnerable_hit, other.fixed_hit]
+        text = " ".join("yes" if mark else "no " for mark in marks)
+        typer.echo(f"  {mine.package:18} {mine.advisory_id}  {text}  {mine.elsewhere}")
     for reason in skipped:
         typer.echo(f"  skipped {reason}")
 

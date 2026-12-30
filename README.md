@@ -35,7 +35,7 @@ The pipeline is one stage per verb:
 
 - Python 3.13 and [uv](https://docs.astral.sh/uv/)
 - [Semgrep](https://semgrep.dev/) on your `PATH` (`pipx install semgrep==1.190.0`)
-- Docker, reached through a network-less VM. The project uses a Colima profile:
+- Docker, in a VM with no host folders mounted. The project uses a Colima profile:
   `colima start --profile vh --mount none --cpus 2 --memory 4 --disk 20 --activate=false`
 
 ```bash

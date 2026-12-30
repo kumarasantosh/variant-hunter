@@ -1,14 +1,14 @@
-"""Stage 7: the held-out evaluation.
+"""Stage 7: the held-out evaluation of the rule layer. It needs no model.
 
-The rule-level eval needs no model: for each held-out advisory it scans the vulnerable version
-and the fixed version and asks whether a rule fires. A good rule set fires on the vulnerable
-version (a true positive) and stays silent on the fixed one (no false positive). The learned
-rules are compared against a plain hand-written baseline rule on the same packages. The held-out
-split and the pass target are fixed before any measurement and are not changed here.
+For each held-out advisory, both the vulnerable and the fixed release are scanned. A match counts
+only when it is inside a function that the real fix changed. A match elsewhere in the package says
+nothing about this bug, so it is reported on its own and never counted as a detection.
 """
 
 import json
 import math
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,6 +17,8 @@ from packaging.version import InvalidVersion, Version
 
 from variant_hunter import corpus, scan
 from variant_hunter.http import Client, FetchError
+from variant_hunter.ingest import load_fix
+from variant_hunter.learn import changed_functions
 
 BASELINE = Path(__file__).resolve().parents[2] / "benchmark" / "baseline-path-traversal.yml"
 
@@ -98,52 +100,79 @@ def targets(client: Client, conn, data_dir: Path) -> tuple[list[Target], list[st
 class Flags:
     advisory_id: str
     package: str
-    vulnerable_hit: bool
-    fixed_hit: bool
+    vulnerable_hit: bool  # a match in a changed function of the vulnerable release
+    fixed_hit: bool  # the same, in the fixed release
+    elsewhere: int = 0  # matches in the vulnerable release that are not at this bug
+
+    @property
+    def separates(self) -> bool:
+        return self.vulnerable_hit and not self.fixed_hit
 
 
-def rule_eval(client: Client, root: Path, rules: str, target: Target) -> Flags:
-    """Scan both versions with one rule set and record whether each is flagged."""
-    hits: dict[str, bool] = {}
+def same_file(released: str, repo: str) -> bool:
+    """A source archive may drop or add leading folders compared with the repository."""
+    return released == repo or released.endswith(f"/{repo}") or repo.endswith(f"/{released}")
+
+
+def at_bug(candidate: scan.Candidate, places: set[tuple[str, str]]) -> bool:
+    return any(
+        candidate.function == function and same_file(candidate.file, file)
+        for file, function in places
+    )
+
+
+def rule_eval(client: Client, data_dir: Path, rules: str, target: Target) -> Flags:
+    """Scan both releases with one rule set and look at the functions the fix changed."""
+    advisories = data_dir / "advisories"
+    fix = load_fix(advisories, target.advisory_id)
+    changed = changed_functions(advisories / target.advisory_id, fix)
+    if not changed:
+        raise corpus.CorpusError("the fix changed no existing function")
+    places = {(item.file, item.name) for item in changed}
+    counts: list[tuple[int, int]] = []
     for version in (target.vulnerable, target.fixed):
-        corpus.fetch(client, root, f"{target.package}=={version}")
-        folder = corpus.package_folder(root, target.package, version)
-        result = scan.scan_package(target.package, folder, rules)
-        hits[version] = bool(result.candidates)
-    return Flags(target.advisory_id, target.package, hits[target.vulnerable], hits[target.fixed])
+        package = corpus.fetch(client, data_dir / "corpus", f"{target.package}=={version}")
+        folder = corpus.package_folder(data_dir / "corpus", package.name, package.version)
+        found = scan.scan_package(target.package, folder, rules).candidates
+        counts.append((sum(at_bug(item, places) for item in found), len(found)))
+    (old_hits, old_all), (new_hits, _) = counts
+    return Flags(target.advisory_id, target.package, old_hits > 0, new_hits > 0, old_all - old_hits)
+
+
+Pair = tuple[Flags, Flags]
 
 
 def evaluate_all(
-    client: Client, root: Path, learned: str, baseline: str, chosen: list[Target]
+    run: Callable[[str, Target], Flags], learned: str, baseline: str, chosen: list[Target]
 ) -> tuple[list[Flags], list[Flags], list[str]]:
-    """Run both rule sets over every target, skipping any whose versions cannot be fetched."""
-    learned_flags: list[Flags] = []
-    baseline_flags: list[Flags] = []
-    skips: list[str] = []
-    for target in chosen:
+    """Run both rule sets over every target. A target that fails counts for neither."""
+
+    def one(target: Target) -> Pair | str:
         try:
-            learned_flags.append(rule_eval(client, root, learned, target))
-            baseline_flags.append(rule_eval(client, root, baseline, target))
+            return run(learned, target), run(baseline, target)
         except (corpus.CorpusError, FetchError) as error:
-            learned_flags = [f for f in learned_flags if f.advisory_id != target.advisory_id]
-            skips.append(f"{target.package} ({target.advisory_id}): {error}")
-    return learned_flags, baseline_flags, skips
+            return f"{target.package} ({target.advisory_id}): {error}"
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(one, chosen))
+    pairs = [item for item in results if not isinstance(item, str)]
+    skips = [item for item in results if isinstance(item, str)]
+    return [pair[0] for pair in pairs], [pair[1] for pair in pairs], skips
 
 
 @dataclass(frozen=True)
 class Scorecard:
     name: str
-    detection: Band  # vulnerable versions flagged
-    false_positive: Band  # fixed versions flagged
-    flags: list[Flags]
+    detection: Band  # vulnerable releases flagged at the bug
+    still_flagged: Band  # fixed releases flagged at the same place
+    separated: Band  # flagged before the fix and silent after it
 
 
 def score(name: str, flags: list[Flags]) -> Scorecard:
-    detected = sum(f.vulnerable_hit for f in flags)
-    false_pos = sum(f.fixed_hit for f in flags)
+    total = len(flags)
     return Scorecard(
         name,
-        wilson(detected, len(flags)),
-        wilson(false_pos, len(flags)),
-        flags,
+        wilson(sum(f.vulnerable_hit for f in flags), total),
+        wilson(sum(f.fixed_hit for f in flags), total),
+        wilson(sum(f.separates for f in flags), total),
     )

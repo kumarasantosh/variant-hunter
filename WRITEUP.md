@@ -42,20 +42,22 @@ build, that normal use still works and that **three real attack techniques are b
 original `../`, a relative `../` variant, and an absolute path. The draft diff is written to
 `data/patches/271.diff`. Finding 271 is now in state `patched`.
 
-**Held-out evaluation (`vh eval`).** The rule layer was measured on the held-out split with no
-model in the loop — does a learned rule flag the vulnerable version but not the fixed one? On the
-10 held-out packages resolvable on PyPI with a source archive:
+**Held-out evaluation (`vh eval`).** The rule layer was measured on held-out advisories with no
+model in the loop. Both releases of each package are scanned, and a match counts only inside a
+function that the real fix changed. 10 of 16 advisories could be tested; the other 6 have no usable
+fix data, no vulnerable/fixed pair on PyPI, or no source archive.
 
-| Rule set | Detection (vulnerable flagged) | False positives (fixed flagged) |
-| --- | --- | --- |
-| Learned rules | 7/10 — 70% (95% CI 40–89%) | 6/10 — 60% (CI 31–83%) |
-| Hand-written baseline | 4/10 — 40% (CI 17–69%) | 4/10 — 40% (CI 17–69%) |
+| Rule set | Found at the bug | Still flagged after the fix | Tells old from fixed |
+| --- | --- | --- | --- |
+| Learned rules | 5/10 (95% CI 24-76%) | 2/10 (6-51%) | 3/10 (11-60%) |
+| Hand-written baseline | 3/10 (11-60%) | 3/10 (11-60%) | 0/10 (0-28%) |
 
-The learned rules detect nearly twice as many held-out variants as a plain baseline rule, but with
-a high rule-level false-positive rate: a pattern that matches the vulnerable sink usually still
-matches after the fix, because the fix adds a check rather than removing the `open`. That is the
-whole reason the triage and prove stages exist — the rules cast a wide, high-recall net and the
-LLM-plus-sandbox stages are what turn a candidate into a proven bug.
+The learned rules did better on this sample, but the intervals overlap, so ten cases do not show
+that they are better in general. They miss half of the bugs.
+
+**Correction.** An earlier version of this file reported 70% detection and 60% false positives. That
+eval counted a match anywhere in the package, so matches unrelated to the bug were scored as
+detections. The numbers above replace it.
 
 **Review and report (`vh review`, `vh report`).** The queue ranks what is ready for a person
 (proven and patched first, then candidates a triage left for a human), shows a full evidence
@@ -63,13 +65,13 @@ dossier, and records an approve/reject decision under the reviewer's name in an 
 report is a private draft written under the git-ignored `findings/`. These decisions are the
 person's; the tool never approves on their behalf.
 
-**Checks.** `./scripts/check.sh` runs format, lint, strict mypy, and every test group (158 unit
+**Checks.** `./scripts/check.sh` runs format, lint, strict mypy, and every test group (the unit
 tests plus the Docker-backed prove/sandbox integration tests) and exits non-zero if any fails.
 
 ## What is not done, and what is not yet measured
 
 - **The full-pipeline held-out numbers need the paid API.** `vh eval` measures the rule layer
-  without a model. Measuring how much triage + prove cut the 60% rule-level false-positive rate,
+  without a model. Measuring how much triage + prove cut the matches that remain after a fix,
   and the "LLM alone" baseline, requires running the model on ~20 held-out package-versions. In
   this session the model ran in `manual` mode (answers written by hand for the single mistune
   case), which cannot produce an unbiased held-out measurement. Running the real model on the
@@ -152,12 +154,10 @@ build* must stop. An attack that never worked on the vulnerable build can't be u
 works, so it is marked non-relevant rather than counted — which is why the mistune patch reports
 "stops 3 real attacks" and not five.
 
-**Eval — "Your rules have a 60% false-positive rate on held-out fixed versions. Isn't that bad?"**
-At the rule layer, high recall with low precision is intended: a fix usually adds a check and leaves
-the `open`, so the sink pattern still matches. The rules are a cheap wide net; precision comes from
-triage and prove, which run the code and check the actual effect. The eval reports the rule layer
-honestly with Wilson intervals on a small held-out set so the uncertainty is visible, and the
-full-pipeline precision is the measurement that still needs the paid model run.
+**Eval — "What went wrong in your first evaluation?"** It asked whether a rule fired anywhere in the
+vulnerable package. Large packages have many path operations, so a rule could miss the real bug and
+still score a hit. Checking where each match was cut detection from 7/10 to 5/10. A match now counts
+only inside a function the fix changed, and matches elsewhere are listed separately.
 
 **Review / report — "Why not auto-file the proven findings?"** Because a proven traversal in a
 real package is unfixed-bug information about other people's software, and the build's rules forbid

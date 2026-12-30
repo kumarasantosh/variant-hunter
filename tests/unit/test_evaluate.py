@@ -1,5 +1,7 @@
 from variant_hunter import evaluate
-from variant_hunter.evaluate import Flags, _best_vulnerable, score, wilson
+from variant_hunter.corpus import CorpusError
+from variant_hunter.evaluate import Flags, Target, _best_vulnerable, at_bug, score, wilson
+from variant_hunter.scan import Candidate
 
 
 def test_wilson_bounds_a_perfect_small_sample() -> None:
@@ -27,12 +29,37 @@ def test_best_vulnerable_returns_none_when_nothing_matches() -> None:
     assert _best_vulnerable(["2.0.0", "2.1.0"], "< 1.0.0", "1.0.0") is None
 
 
-def test_score_counts_detection_and_false_positives() -> None:
+def test_score_separates_finding_from_telling_apart() -> None:
     flags = [
         Flags("g1", "a", vulnerable_hit=True, fixed_hit=False),
         Flags("g2", "b", vulnerable_hit=True, fixed_hit=True),
-        Flags("g3", "c", vulnerable_hit=False, fixed_hit=False),
+        Flags("g3", "c", vulnerable_hit=False, fixed_hit=False, elsewhere=7),
     ]
     card = score("learned", flags)
-    assert card.detection.hits == 2 and card.detection.total == 3
-    assert card.false_positive.hits == 1 and card.false_positive.total == 3
+    assert (card.detection.hits, card.still_flagged.hits, card.separated.hits) == (2, 1, 1)
+    assert card.detection.total == 3
+
+
+def _candidate(file: str, function: str) -> Candidate:
+    return Candidate("r", file, 3, function, "open(p)", "fp")
+
+
+def test_a_match_counts_only_in_a_function_the_fix_changed() -> None:
+    places = {("src/pkg/store.py", "Store.read")}
+    assert at_bug(_candidate("src/pkg/store.py", "Store.read"), places)
+    assert at_bug(_candidate("pkg/store.py", "Store.read"), places)  # the archive dropped src/
+    assert not at_bug(_candidate("src/pkg/store.py", "Store.write"), places)
+    assert not at_bug(_candidate("src/pkg/other.py", "Store.read"), places)
+    assert not at_bug(_candidate("restore.py", "Store.read"), places)
+
+
+def test_a_failed_target_counts_for_neither_rule_set() -> None:
+    def run(rules: str, target: Target) -> Flags:
+        if target.package == "bad" and rules == "baseline":
+            raise CorpusError("no_source_archive")
+        return Flags(target.advisory_id, target.package, True, False)
+
+    chosen = [Target("g1", "good", "1", "2"), Target("g2", "bad", "1", "2")]
+    learned, baseline, skips = evaluate.evaluate_all(run, "learned", "baseline", chosen)
+    assert [f.package for f in learned] == [f.package for f in baseline] == ["good"]
+    assert skips == ["bad (g2): no_source_archive"]
