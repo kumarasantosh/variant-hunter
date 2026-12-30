@@ -1,5 +1,6 @@
 """Command line entry point."""
 
+import sqlite3
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -7,7 +8,7 @@ from typing import Annotated
 
 import typer
 
-from variant_hunter import __version__, corpus, scan, triage
+from variant_hunter import __version__, corpus, proofs, scan, triage, wheels
 from variant_hunter.callers import load_units
 from variant_hunter.config import Config, ConfigError, load_config
 from variant_hunter.db import connect
@@ -19,7 +20,7 @@ from variant_hunter.learn import save as save_rule
 from variant_hunter.llm import LLM, BudgetExceeded, LLMError, NeedsAnswer, make_llm
 from variant_hunter.log import setup_logging
 from variant_hunter.models import ProofPlan
-from variant_hunter.prove import Verdict
+from variant_hunter.prove import ProofResult, Verdict
 from variant_hunter.prove import prove as run_proof
 from variant_hunter.sandbox.docker import DockerSandbox, SandboxError
 from variant_hunter.semgrep import SemgrepError
@@ -292,3 +293,72 @@ def triage_command(
     finally:
         conn.close()
     typer.echo(", ".join(f"{count} {name}" for name, count in counts.most_common()) or "Done")
+
+
+@app.command("prove")
+def prove_command(
+    ctx: typer.Context,
+    finding: Annotated[int | None, typer.Argument(help="Finding id. Omit for all ready")] = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Approve paid API calls")] = False,
+) -> None:
+    """Build a proof in the sandbox for each likely finding and judge it on the host."""
+    config: Config = ctx.obj
+    conn = connect(config.db_path)
+    sandbox = DockerSandbox(config.sandbox)
+    counts: Counter[str] = Counter()
+    try:
+        rows = proofs.to_prove(conn, finding)
+        llm = _llm(config, len(rows), yes)
+        for row in rows:
+            try:
+                verdict = _prove_one(config, conn, sandbox, llm, row)
+            except (NeedsAnswer, BudgetExceeded) as error:
+                counts["waiting"] += 1
+                typer.echo(f"waiting  {row['id']}  {error}")
+                continue
+            counts[verdict] += 1
+    except (LookupError, PermissionError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    finally:
+        conn.close()
+    typer.echo(", ".join(f"{count} {name}" for name, count in counts.most_common()) or "Done")
+
+
+def _prove_one(
+    config: Config,
+    conn: "sqlite3.Connection",
+    sandbox: DockerSandbox,
+    llm: LLM,
+    row: "sqlite3.Row",
+) -> str:
+    """Fetch wheels, build the target, make a plan, run it, and record the verdict."""
+    name, version = row["package"], row["version"]
+    folder = proofs.corpus_folder(config.data_dir, name, version)
+    if not folder.exists():
+        typer.echo(f"missing  {row['id']}  source not in corpus: add {name}=={version}", err=True)
+        return "missing"
+    units = load_units(folder)
+    plan = proofs.make_plan(llm, units, row)
+    wheel_dir = config.data_dir / "wheels" / f"{name}-{version}"
+    try:
+        fetched = wheels.fetch(wheel_dir, name, version, config.sandbox.build_timeout_s)
+    except wheels.WheelError as error:
+        result = ProofResult(Verdict.INCONCLUSIVE, str(error), ())
+        proofs.record(conn, row, result)
+        typer.echo(f"{result.verdict}  {row['id']}  {name} {version}: {error}")
+        return str(result.verdict)
+    try:
+        image = sandbox.build_target(folder, fetched.paths)
+    except SandboxError as error:
+        result = ProofResult(Verdict.INCONCLUSIVE, f"build failed: {error}", ())
+        proofs.record(conn, row, result)
+        typer.echo(f"{result.verdict}  {row['id']}  {name} {version}: build failed")
+        return str(result.verdict)
+    try:
+        result = run_proof(sandbox, image, plan)
+    finally:
+        sandbox.remove_image(image)
+    proofs.record(conn, row, result)
+    typer.echo(f"{result.verdict}  {row['id']}  {name} {version}: {result.reason}")
+    return str(result.verdict)
