@@ -8,7 +8,18 @@ from typing import Annotated
 
 import typer
 
-from variant_hunter import __version__, corpus, evaluate, patches, proofs, scan, triage, wheels
+from variant_hunter import (
+    __version__,
+    corpus,
+    evaluate,
+    patches,
+    proofs,
+    report,
+    review,
+    scan,
+    triage,
+    wheels,
+)
 from variant_hunter.callers import load_units
 from variant_hunter.config import Config, ConfigError, load_config
 from variant_hunter.db import connect
@@ -474,3 +485,70 @@ def eval_command(ctx: typer.Context) -> None:
         typer.echo(f"  {flag.package:22} vuln={vuln:3} fixed={fixed}")
     for reason in skipped:
         typer.echo(f"  skipped {reason}")
+
+
+@app.command("review")
+def review_command(
+    ctx: typer.Context,
+    finding: Annotated[
+        int | None, typer.Argument(help="Finding id. Omit to list the queue")
+    ] = None,
+    approve: Annotated[
+        bool, typer.Option("--approve", help="Record approval (needs --reviewer)")
+    ] = False,
+    reject: Annotated[
+        bool, typer.Option("--reject", help="Record rejection (needs --reviewer)")
+    ] = False,
+    reviewer: Annotated[str, typer.Option("--reviewer", help="Your name, for the audit log")] = "",
+    note: Annotated[str, typer.Option("--note", help="A short reason for the decision")] = "",
+) -> None:
+    """List the ranked review queue, show one finding's evidence, or record a person's decision."""
+    config: Config = ctx.obj
+    conn = connect(config.db_path)
+    try:
+        if finding is None:
+            items = review.queue(conn)
+            typer.echo(f"{len(items)} findings await a person:")
+            for item in items:
+                row = item.finding
+                where = f"{row['package']} {row['version']}"
+                typer.echo(f"  {row['id']:4} {row['state']:12} {where}  ({item.reason})")
+            return
+        row = review.load(conn, finding)
+        if approve or reject:
+            if approve and reject:
+                typer.echo("Choose --approve or --reject, not both", err=True)
+                raise typer.Exit(1)
+            review.decide(conn, finding, approve, reviewer, note)
+            typer.echo(
+                f"Recorded: finding {finding} {'approved' if approve else 'rejected'} by {reviewer}"
+            )
+            return
+        typer.echo(review.dossier(conn, row))
+        typer.echo("\nThis is the tool's evidence. Approve or reject it yourself:")
+        typer.echo(f"  vh review {finding} --approve --reviewer YOU   # or --reject")
+    except (LookupError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    finally:
+        conn.close()
+
+
+@app.command("report")
+def report_command(
+    ctx: typer.Context,
+    finding: Annotated[int, typer.Argument(help="Approved finding id")],
+    reviewer: Annotated[str, typer.Option("--reviewer", help="Your name, for the audit log")] = "",
+) -> None:
+    """Write a private draft report for a finding a person has approved."""
+    config: Config = ctx.obj
+    conn = connect(config.db_path)
+    try:
+        row = review.load(conn, finding)
+        path = report.draft(conn, row, config.findings_dir, reviewer)
+    except (LookupError, ValueError, report.ReportError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    finally:
+        conn.close()
+    typer.echo(f"Private draft written: {path}")
