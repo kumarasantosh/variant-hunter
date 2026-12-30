@@ -1,0 +1,6 @@
+{
+  "effect": "write",
+  "entry_point": "vulnerable_app.create_app",
+  "normal_code": "\nimport io\nfrom urllib.parse import urlencode\nfrom vulnerable_app import create_app\n\ndef request(method, name, body=b\"\"):\n    seen = []\n    environ = {\n        \"REQUEST_METHOD\": method,\n        \"QUERY_STRING\": urlencode({\"name\": name}),\n        \"CONTENT_LENGTH\": str(len(body)),\n        \"wsgi.input\": io.BytesIO(body),\n    }\n    data = b\"\".join(create_app(BASE_DIR)(environ, lambda status, headers: seen.append(status)))\n    return seen[0], data\nassert request('POST', 'new.txt', b'data')[0] == '200 OK'\nassert request('GET', 'new.txt')[1] == b'data'\n",
+  "attack_code": "\nimport io\nfrom urllib.parse import urlencode\nfrom vulnerable_app import create_app\n\ndef request(method, name, body=b\"\"):\n    seen = []\n    environ = {\n        \"REQUEST_METHOD\": method,\n        \"QUERY_STRING\": urlencode({\"name\": name}),\n        \"CONTENT_LENGTH\": str(len(body)),\n        \"wsgi.input\": io.BytesIO(body),\n    }\n    data = b\"\".join(create_app(BASE_DIR)(environ, lambda status, headers: seen.append(status)))\n    return seen[0], data\nprint(request('POST', '../escaped.txt', b'data'))\n"
+}

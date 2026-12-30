@@ -1,0 +1,10 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vulnerable_app"
+version = "1.0"
+
+[tool.setuptools]
+packages = ["vulnerable_app"]

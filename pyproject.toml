@@ -33,6 +33,7 @@ addopts = "-ra --strict-markers --strict-config"
 norecursedirs = ["fixtures"]
 markers = [
     "docker: needs a running Docker daemon and the sandbox base image",
+    "exclusive: counts or removes this tool's containers, so nothing else may run beside it",
 ]
 
 [tool.mypy]
@@ -51,6 +52,8 @@ select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF", "PTH"]
 ignore = ["S603", "S607"]
 
 [tool.ruff.lint.per-file-ignores]
+# Compares raw path strings from audit events, where Path would normalise them.
+"src/variant_hunter/sandbox/runner.py" = ["PTH"]
 "tests/**" = ["S101", "S108"]
 # Deliberately broken sample packages.
 "tests/fixtures/**" = ["S", "PTH", "SIM", "B"]

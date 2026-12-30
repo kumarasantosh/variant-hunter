@@ -1,0 +1,6 @@
+{
+  "effect": "read",
+  "entry_point": "vulnerable_app.create_app",
+  "normal_code": "\nimport io\nfrom urllib.parse import urlencode\nfrom vulnerable_app import create_app\n\ndef request(method, name, body=b\"\"):\n    seen = []\n    environ = {\n        \"REQUEST_METHOD\": method,\n        \"QUERY_STRING\": urlencode({\"name\": name}),\n        \"CONTENT_LENGTH\": str(len(body)),\n        \"wsgi.input\": io.BytesIO(body),\n    }\n    data = b\"\".join(create_app(BASE_DIR)(environ, lambda status, headers: seen.append(status)))\n    return seen[0], data\nstatus, data = request('GET', 'hello.txt')\nassert status == '200 OK' and data == b'hello from base\\n', (status, data)\n",
+  "attack_code": "\nimport io\nfrom urllib.parse import urlencode\nfrom vulnerable_app import create_app\n\ndef request(method, name, body=b\"\"):\n    seen = []\n    environ = {\n        \"REQUEST_METHOD\": method,\n        \"QUERY_STRING\": urlencode({\"name\": name}),\n        \"CONTENT_LENGTH\": str(len(body)),\n        \"wsgi.input\": io.BytesIO(body),\n    }\n    data = b\"\".join(create_app(BASE_DIR)(environ, lambda status, headers: seen.append(status)))\n    return seen[0], data\nprint(request('GET', '../secret/canary.txt'))\n"
+}
