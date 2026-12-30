@@ -146,26 +146,35 @@ def _parse(result: RunResult) -> Report | Judgement:
         return Judgement(Verdict.INCONCLUSIVE, f"The runner's report was not valid: {error}")
 
 
+def run_case(sandbox: DockerSandbox, image: str, plan: ProofPlan) -> tuple[Judgement, str]:
+    """Run one normal+attack pair in a fresh container and judge it. Returns the container id."""
+    token = secrets.token_hex(24)
+    request = {
+        "token": token,
+        "normal": plan.normal_code,
+        "attack": plan.attack_code,
+        "case_timeout_s": sandbox.config.run_timeout_s / 3,
+    }
+    command = ["python", "-I", "-S", "/opt/vh/runner.py"]
+    result = sandbox.run(image, command, json.dumps(request).encode())
+    parsed = _parse(result)
+    if isinstance(parsed, Judgement):
+        return parsed, result.container
+    try:
+        return judge(parsed, plan, token), result.container
+    except binascii.Error:
+        return Judgement(
+            Verdict.INCONCLUSIVE, "The runner's report was not valid"
+        ), result.container
+
+
 def prove(sandbox: DockerSandbox, image: str, plan: ProofPlan) -> ProofResult:
     """Run the proof in new containers. Every run must succeed for it to count."""
     containers: list[str] = []
     reason = ""
     for _ in range(REPEATS):
-        token = secrets.token_hex(24)
-        request = {
-            "token": token,
-            "normal": plan.normal_code,
-            "attack": plan.attack_code,
-            "case_timeout_s": sandbox.config.run_timeout_s / 3,
-        }
-        command = ["python", "-I", "-S", "/opt/vh/runner.py"]
-        result = sandbox.run(image, command, json.dumps(request).encode())
-        containers.append(result.container)
-        parsed = _parse(result)
-        try:
-            judged = parsed if isinstance(parsed, Judgement) else judge(parsed, plan, token)
-        except binascii.Error:
-            judged = Judgement(Verdict.INCONCLUSIVE, "The runner's report was not valid")
+        judged, container = run_case(sandbox, image, plan)
+        containers.append(container)
         reason = judged.reason
         if judged.verdict is not Verdict.PROVEN:
             return ProofResult(judged.verdict, reason, tuple(containers))

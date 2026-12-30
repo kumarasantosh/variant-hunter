@@ -55,3 +55,23 @@ class ProofPlan(_Strict):
     entry_point: str = Field(min_length=1)
     normal_code: str = Field(min_length=1)
     attack_code: str = Field(min_length=1)
+
+
+class AttackCase(_Strict):
+    """One attack-case variant, run with the proof plan's own normal_code."""
+
+    technique: Literal["dotdot", "absolute", "symlink", "sibling_prefix", "encoded"]
+    attack_code: str = Field(min_length=1)
+
+
+class PatchPlan(_Strict):
+    """A whole-file replacement that fixes the bug, plus extra attacks the fix must stop.
+
+    One file is replaced; a unified diff for the reviewer is derived from the old and new
+    text on the host, so the model never has to produce diff line counts by hand.
+    """
+
+    file: str = Field(min_length=1)
+    new_content: str = Field(min_length=1)
+    explanation: str = Field(min_length=1)
+    extra_attacks: list[AttackCase] = Field(min_length=1)

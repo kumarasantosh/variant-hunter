@@ -8,7 +8,7 @@ from typing import Annotated
 
 import typer
 
-from variant_hunter import __version__, corpus, proofs, scan, triage, wheels
+from variant_hunter import __version__, corpus, patches, proofs, scan, triage, wheels
 from variant_hunter.callers import load_units
 from variant_hunter.config import Config, ConfigError, load_config
 from variant_hunter.db import connect
@@ -363,3 +363,70 @@ def _prove_one(
     proofs.record(conn, row, result)
     typer.echo(f"{result.verdict}  {row['id']}  {name} {version}: {result.reason}")
     return str(result.verdict)
+
+
+@app.command("patch")
+def patch_command(
+    ctx: typer.Context,
+    finding: Annotated[int, typer.Argument(help="Proven finding id to patch")],
+    yes: Annotated[bool, typer.Option("--yes", help="Approve paid API calls")] = False,
+) -> None:
+    """Draft a one-file fix, then verify in the sandbox that it stops every real attack."""
+    config: Config = ctx.obj
+    conn = connect(config.db_path)
+    sandbox = DockerSandbox(config.sandbox)
+    try:
+        row = patches.to_patch(conn, finding)
+        llm = _llm(config, 1, yes)
+        verdict = _patch_one(config, conn, sandbox, llm, row)
+    except (LookupError, PermissionError, patches.PatchError, SandboxError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    except (NeedsAnswer, BudgetExceeded) as error:
+        typer.echo(f"waiting  {finding}  {error}")
+        raise typer.Exit(0) from error
+    finally:
+        conn.close()
+    raise typer.Exit(0 if verdict == "patched" else 2)
+
+
+def _patch_one(
+    config: Config,
+    conn: "sqlite3.Connection",
+    sandbox: DockerSandbox,
+    llm: LLM,
+    row: "sqlite3.Row",
+) -> str:
+    name, version = row["package"], row["version"]
+    source = proofs.corpus_folder(config.data_dir, name, version)
+    if not source.exists():
+        typer.echo(f"source not in corpus: add {name}=={version}", err=True)
+        return "missing"
+    units = load_units(source)
+    proof = proofs.make_plan(llm, units, row)
+    plan = patches.make_plan(llm, units, row, proof)
+    fetched = wheels.fetch(config.data_dir / "wheels" / f"{name}-{version}", name, version)
+    patched_source = config.data_dir / "patched" / f"{name}-{version}"
+    diff = patches.apply(source, plan, patched_source)
+    vuln_image = sandbox.build_target(source, fetched.paths)
+    try:
+        patched_image = sandbox.build_target(patched_source, fetched.paths)
+        try:
+            result = patches.verify(sandbox, vuln_image, patched_image, proof, plan, source)
+        finally:
+            sandbox.remove_image(patched_image)
+    finally:
+        sandbox.remove_image(vuln_image)
+    diff_path = config.data_dir / "patches" / f"{row['id']}.diff"
+    diff_path.parent.mkdir(parents=True, exist_ok=True)
+    diff_path.write_text(diff + "\n\n# " + plan.explanation + "\n", encoding="utf-8")
+    patches.record(conn, row, result, diff_path)
+    for outcome in result.outcomes:
+        mark = "blocked" if outcome.blocked else "STILL WORKS"
+        note = "" if outcome.relevant else " (not reproducible on the vulnerable build)"
+        line = f"  {outcome.technique:14} vuln={outcome.vulnerable} patched={outcome.patched}"
+        typer.echo(f"{line} {mark}{note}")
+    typer.echo(f"tests: {result.tests}")
+    typer.echo(f"{'patched' if result.ok else 'patch_failed'}  {row['id']}  {result.reason}")
+    typer.echo(f"draft patch: {diff_path}")
+    return "patched" if result.ok else "patch_failed"
