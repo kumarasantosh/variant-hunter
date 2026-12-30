@@ -8,7 +8,7 @@ from typing import Annotated
 
 import typer
 
-from variant_hunter import __version__, corpus, patches, proofs, scan, triage, wheels
+from variant_hunter import __version__, corpus, evaluate, patches, proofs, scan, triage, wheels
 from variant_hunter.callers import load_units
 from variant_hunter.config import Config, ConfigError, load_config
 from variant_hunter.db import connect
@@ -430,3 +430,47 @@ def _patch_one(
     typer.echo(f"{'patched' if result.ok else 'patch_failed'}  {row['id']}  {result.reason}")
     typer.echo(f"draft patch: {diff_path}")
     return "patched" if result.ok else "patch_failed"
+
+
+@app.command("eval")
+def eval_command(ctx: typer.Context) -> None:
+    """Rule-level held-out eval: do the learned rules flag vulnerable, not fixed, versions?"""
+    config: Config = ctx.obj
+    conn = connect(config.db_path)
+    root = config.data_dir / "corpus"
+    client = Client(config.data_dir / "cache")
+    try:
+        learned = scan.accepted_rules(conn)
+        baseline = evaluate.BASELINE.read_text(encoding="utf-8")
+        chosen, skipped = evaluate.targets(client, conn, config.data_dir)
+        if not chosen:
+            typer.echo("No held-out packages resolved on PyPI; nothing to evaluate", err=True)
+            raise typer.Exit(1)
+        learned_flags, baseline_flags, more = evaluate.evaluate_all(
+            client, root, learned, baseline, chosen
+        )
+        skipped += more
+    except (LookupError, SemgrepError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    finally:
+        conn.close()
+    cards = [
+        evaluate.score("learned rules", learned_flags),
+        evaluate.score("baseline", baseline_flags),
+    ]
+    typer.echo(f"Held-out packages evaluated: {len(learned_flags)}")
+    for card in cards:
+        det, fp = card.detection, card.false_positive
+        typer.echo(
+            f"  {card.name:14} detection {det.hits}/{det.total}"
+            f" ({det.rate:.0%}, 95% CI {det.low:.0%}-{det.high:.0%})  "
+            f"false positives {fp.hits}/{fp.total} ({fp.rate:.0%}, CI {fp.low:.0%}-{fp.high:.0%})"
+        )
+    typer.echo("Per package (learned): vuln/fixed flagged")
+    for flag in learned_flags:
+        vuln = "yes" if flag.vulnerable_hit else "no"
+        fixed = "yes" if flag.fixed_hit else "no"
+        typer.echo(f"  {flag.package:22} vuln={vuln:3} fixed={fixed}")
+    for reason in skipped:
+        typer.echo(f"  skipped {reason}")

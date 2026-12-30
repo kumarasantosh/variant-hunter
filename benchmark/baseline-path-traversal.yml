@@ -1,0 +1,15 @@
+rules:
+  - id: baseline-open-joined-path
+    languages: [python]
+    severity: WARNING
+    message: >-
+      A file is opened at a path built by joining onto another value. This is the
+      generic path-traversal shape a hand-written rule would flag, used as the
+      baseline the learned rules are compared against.
+    patterns:
+      - pattern-either:
+          - pattern: open(os.path.join(...), ...)
+          - pattern: open(os.path.join(...))
+          - pattern: io.open(os.path.join(...), ...)
+          - pattern: $P = os.path.join(...)
+      - pattern-not: open(os.path.join($ROOT))
