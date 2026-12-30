@@ -6,7 +6,15 @@ import pytest
 from variant_hunter.config import LLMConfig
 from variant_hunter.db import connect
 from variant_hunter.ingest import Advisory, Affected, ChangedFile, Fix
-from variant_hunter.learn import SafeCode, changed_functions, learn_one, require_dev
+from variant_hunter.learn import (
+    Outcome,
+    SafeCode,
+    changed_functions,
+    learn_one,
+    learnable,
+    require_dev,
+    save,
+)
 from variant_hunter.llm import LLM
 from variant_hunter.llm.fake import FakeProvider
 from variant_hunter.semgrep import RuleError, normalize_rule, scan
@@ -179,3 +187,15 @@ def test_held_out_advisories_are_refused(tmp_path: Path) -> None:
     with pytest.raises(LookupError):
         require_dev(conn, "missing")
     conn.close()
+
+
+def test_finished_advisories_are_skipped_unless_asked(tmp_path: Path) -> None:
+    conn = connect(tmp_path / "vh.db")
+    for name, split in (("A", "dev"), ("B", "dev"), ("C", "heldout")):
+        conn.execute(
+            "INSERT INTO advisory (id, package, published_at, split) VALUES (?, 'p', '2026', ?)",
+            (name, split),
+        )
+    save(conn, Outcome("A", "rejected", 1, "declined: x"), "", "")
+    assert learnable(conn) == ["B"]
+    assert learnable(conn, redo=True) == ["A", "B"]

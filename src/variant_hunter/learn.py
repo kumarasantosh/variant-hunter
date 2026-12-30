@@ -14,7 +14,7 @@ from variant_hunter.llm import LLM, InvalidAnswer, load_prompt
 from variant_hunter.models import RuleDraft
 from variant_hunter.paths import safe_join
 from variant_hunter.semgrep import RuleError, normalize_rule, scan
-from variant_hunter.source import MODULE, Function, enclosing, functions, numbered, parse
+from variant_hunter.source import Function, enclosing, functions, numbered, parse
 
 log = logging.getLogger(__name__)
 
@@ -68,12 +68,8 @@ def _read(path: Path) -> str | None:
     return path.read_text(encoding="utf-8", errors="replace") if path.exists() else None
 
 
-def _whole(text: str) -> Function:
-    return Function(MODULE, 1, len(text.splitlines()))
-
-
 def changed_functions(folder: Path, fix: Fix) -> list[Changed]:
-    """Find the functions the fix touched. Code outside any function counts as <module>."""
+    """Find the functions the fix touched. Code outside any function is left out."""
     found: dict[tuple[str, str], Changed] = {}
     for item in fix.files:
         old = _read(safe_join(folder / "before", item.path))
@@ -195,10 +191,16 @@ def save(conn: sqlite3.Connection, outcome: Outcome, pattern: str, rule: str) ->
         )
 
 
-def learnable(conn: sqlite3.Connection) -> list[str]:
-    """Development advisories that have a saved fix. Held-out ones are never used here."""
-    query = "SELECT id FROM advisory WHERE split = 'dev' AND skip_reason IS NULL ORDER BY id"
-    return [row["id"] for row in conn.execute(query)]
+def learnable(conn: sqlite3.Connection, redo: bool = False) -> list[str]:
+    """Development advisories with a saved fix and, unless redo is set, no result yet.
+
+    Held-out advisories are never used here.
+    """
+    query = (
+        "SELECT id FROM advisory WHERE split = 'dev' AND skip_reason IS NULL"
+        " AND (? OR id NOT IN (SELECT advisory_id FROM rule)) ORDER BY id"
+    )
+    return [row["id"] for row in conn.execute(query, (redo,))]
 
 
 def require_dev(conn: sqlite3.Connection, advisory_id: str) -> None:

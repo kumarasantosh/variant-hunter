@@ -37,6 +37,17 @@ class RuleDraft(_Strict):
         return self
 
 
+class TriageResult(_Strict):
+    verdict: Literal["likely", "unlikely", "needs_human"]
+    attacker: Literal["remote", "file_author", "local_user", "administrator", "unknown"]
+    attacker_input: Evidence | None
+    file_operation: Evidence | None
+    missing_check: Evidence | None
+    boundary_crossed: Evidence | None
+    entry_point: str | None
+    reason: str = Field(min_length=1)
+
+
 class ProofPlan(_Strict):
     """Python code for each case. BASE_DIR and CANARY_PATH are defined when it runs."""
 

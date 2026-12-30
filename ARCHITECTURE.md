@@ -78,7 +78,7 @@ Each stage saves its result, so a failed run resumes without repeating finished 
 | Scanner | Semgrep Community Edition | Readable rules, quick to iterate |
 | Python parsing | Built-in `ast` | Finds functions, imports and callers |
 | Sandbox | Docker | Available on Mac and Linux |
-| LLM | Provider interface, Claude first | Model names live in config, not code |
+| LLM | Provider interface: `claude` (paid API), `manual` (answer files) and `fake` (tests) | Model names live in config, and every answer passes the same checks |
 | Tests | pytest, Ruff, mypy | Standard quality checks |
 | CI | GitHub Actions | Runs offline tests on every push |
 
@@ -96,8 +96,8 @@ Each stage saves its result, so a failed run resumes without repeating finished 
 
 ### 5.2 Learn
 
-1. The LLM reads the advisory and diff, then returns a `BugPattern`.
-2. It drafts a Semgrep rule from that pattern.
+1. The LLM reads the advisory, the diff and the changed functions. It returns a `BugPattern` and a Semgrep rule together, which needs one call instead of two.
+2. It may decline with a reason, for example when the mistake crosses functions.
 3. Code checks the rule: valid syntax, at least one match in the old code **at the vulnerable function**, and no match in the fixed function.
 4. On failure, the error goes back to the LLM, for at most three attempts. Then the rule is rejected.
 5. An accepted rule runs on a small set of safe code. Rules that match too often are flagged as noisy.

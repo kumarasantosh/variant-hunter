@@ -7,7 +7,8 @@ from typing import Annotated
 
 import typer
 
-from variant_hunter import __version__
+from variant_hunter import __version__, corpus, scan, triage
+from variant_hunter.callers import load_units
 from variant_hunter.config import Config, ConfigError, load_config
 from variant_hunter.db import connect
 from variant_hunter.doctor import run_checks
@@ -21,10 +22,13 @@ from variant_hunter.models import ProofPlan
 from variant_hunter.prove import Verdict
 from variant_hunter.prove import prove as run_proof
 from variant_hunter.sandbox.docker import DockerSandbox, SandboxError
+from variant_hunter.semgrep import SemgrepError
 
 MANIFEST = Path("benchmark/manifest.json")
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False)
+corpus_app = typer.Typer(no_args_is_help=True, help="Manage the packages to scan")
+app.add_typer(corpus_app, name="corpus")
 
 
 def _version(value: bool) -> None:
@@ -149,6 +153,7 @@ def _llm(config: Config, calls: int, yes: bool) -> LLM:
 def learn(
     ctx: typer.Context,
     advisory: Annotated[str | None, typer.Argument(help="GHSA id. Omit for all")] = None,
+    redo: Annotated[bool, typer.Option("--redo", help="Check finished advisories again")] = False,
     yes: Annotated[bool, typer.Option("--yes", help="Approve paid API calls")] = False,
 ) -> None:
     """Turn fixed bugs into Semgrep rules and keep the ones that pass every gate."""
@@ -157,7 +162,7 @@ def learn(
     try:
         if advisory:
             require_dev(conn, advisory)
-        wanted = [advisory] if advisory else learnable(conn)
+        wanted = [advisory] if advisory else learnable(conn, redo)
         llm = _llm(config, len(wanted) * 3, yes)
         safe = safe_code(config.data_dir / "safe")
         root = config.data_dir / "advisories"
@@ -174,9 +179,116 @@ def learn(
             save_rule(conn, outcome, pattern, rule)
             counts[outcome.status] += 1
             typer.echo(f"{outcome.status:9} {item}  attempts={outcome.attempts}  {outcome.reason}")
-        typer.echo(", ".join(f"{count} {name}" for name, count in counts.most_common()))
+        typer.echo(", ".join(f"{count} {name}" for name, count in counts.most_common()) or "Done")
     except (LookupError, PermissionError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(1) from error
     finally:
         conn.close()
+
+
+@corpus_app.command("add")
+def corpus_add(
+    ctx: typer.Context,
+    names: Annotated[list[str] | None, typer.Argument(help="name or name==version")] = None,
+    file: Annotated[Path | None, typer.Option("--file", help="One package per line")] = None,
+) -> None:
+    """Download source packages from PyPI, check their hashes and unpack them safely."""
+    config: Config = ctx.obj
+    wanted = list(names or [])
+    if file:
+        lines = file.read_text(encoding="utf-8").splitlines()
+        wanted += [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+    client = Client(config.data_dir / "cache")
+    root = config.data_dir / "corpus"
+    conn = connect(config.db_path)
+    added = 0
+    failed: Counter[str] = Counter()
+    try:
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            jobs = {spec: pool.submit(corpus.fetch, client, root, spec) for spec in wanted}
+        for spec, job in jobs.items():
+            try:
+                corpus.save(conn, job.result())
+                added += 1
+            except corpus.CorpusError as error:
+                failed[str(error).partition(":")[0]] += 1
+                typer.echo(f"skipped  {spec}  {error}")
+    finally:
+        conn.close()
+    typer.echo(f"{added} packages ready, {failed.total()} skipped {dict(failed) or ''}".rstrip())
+
+
+@app.command("scan")
+def scan_command(
+    ctx: typer.Context,
+    redo: Annotated[bool, typer.Option("--redo", help="Scan finished packages again")] = False,
+) -> None:
+    """Run every accepted rule on the corpus. Finished packages are skipped."""
+    config: Config = ctx.obj
+    client = Client(config.data_dir / "cache")
+    conn = connect(config.db_path)
+    totals: Counter[str] = Counter()
+    try:
+        rules = scan.accepted_rules(conn)
+        rows = scan.pending(conn, redo)
+
+        def work(name: str, version: str) -> tuple[scan.PackageScan, list[str]]:
+            folder = corpus.package_folder(config.data_dir / "corpus", name, version)
+            result = scan.scan_package(name, folder, rules)
+            return result, scan.known_ids(client, name, version) if result.candidates else []
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            jobs = [(row, pool.submit(work, row["name"], row["version"])) for row in rows]
+            for row, job in jobs:
+                try:
+                    result, known = job.result()
+                except (SemgrepError, FetchError) as error:
+                    totals["failed"] += 1
+                    typer.echo(f"failed  {row['name']} {row['version']}  {error}")
+                    continue
+                totals["new candidates"] += scan.save(conn, row["id"], result, known)
+                totals["packages"] += 1
+                totals["files"] += result.files
+                totals["matches"] += result.matches
+                totals["excluded"] += result.excluded
+                totals["files with errors"] += result.errors
+    except LookupError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    finally:
+        conn.close()
+    typer.echo(", ".join(f"{count} {name}" for name, count in totals.items()) or "Nothing to scan")
+
+
+@app.command("triage")
+def triage_command(
+    ctx: typer.Context,
+    limit: Annotated[int, typer.Option(min=1)] = 50,
+    yes: Annotated[bool, typer.Option("--yes", help="Approve paid API calls")] = False,
+) -> None:
+    """Judge candidates against the four-part definition. Every claim needs real evidence."""
+    config: Config = ctx.obj
+    conn = connect(config.db_path)
+    counts: Counter[str] = Counter()
+    try:
+        rows = triage.waiting(conn, limit)
+        llm = _llm(config, len(rows), yes)
+        for package_id in dict.fromkeys(row["package_id"] for row in rows):
+            batch = [row for row in rows if row["package_id"] == package_id]
+            root = config.data_dir / "corpus"
+            folder = corpus.package_folder(root, batch[0]["package"], batch[0]["version"])
+            units = load_units(folder)
+            for row in batch:
+                try:
+                    decision = triage.triage_one(llm, folder, units, row)
+                except (NeedsAnswer, BudgetExceeded) as error:
+                    counts["waiting"] += 1
+                    typer.echo(f"waiting  {row['id']}  {error}")
+                    continue
+                triage.save(conn, row["id"], decision)
+                counts[decision.verdict] += 1
+                typer.echo(f"{decision.verdict:11} {row['id']}  {decision.reason}")
+    finally:
+        conn.close()
+    typer.echo(", ".join(f"{count} {name}" for name, count in counts.most_common()) or "Done")
