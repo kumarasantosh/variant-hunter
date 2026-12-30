@@ -16,6 +16,10 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --locked
+      # The learned rules run on Semgrep, which the scan and learn tests invoke as a
+      # binary on PATH. pipx is preinstalled on the runner and its bin dir is on PATH.
+      - name: Install Semgrep (pinned to match local development)
+        run: pipx install semgrep==1.190.0
       - name: No private findings, downloads or secrets are committed
         run: |
           if git ls-files | grep -E '^(data|findings)/|(^|/)(\.env(\..*)?|config\.toml)$|\.db$'; then
