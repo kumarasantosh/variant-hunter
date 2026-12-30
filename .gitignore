@@ -1,0 +1,19 @@
+# Private or downloaded material: never commit (ARCHITECTURE.md section 2)
+/data/
+/findings/
+.env
+.env.*
+config.toml
+*.db
+*.db-*
+
+# Python
+__pycache__/
+*.egg-info/
+/build/
+/dist/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.DS_Store
