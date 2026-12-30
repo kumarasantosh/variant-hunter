@@ -55,6 +55,20 @@ fix data, no vulnerable/fixed pair on PyPI, or no source archive.
 The learned rules did better on this sample, but the intervals overlap, so ten cases do not show
 that they are better in general. They miss half of the bugs.
 
+**Rules plus triage.** The 8 matches at a real bug were shuffled and judged from the code alone, and
+the answers were saved before the key was opened. Triage was done by Claude in a coding session, not
+by the API.
+
+| Stage | Bugs found | Fixed releases still flagged |
+| --- | --- | --- |
+| Rules only | 5/10 (95% CI 24-76%) | 2/10 (6-51%) |
+| Rules plus triage | 4/10 (17-69%) | 0/10 (0-28%) |
+
+Triage cleared both false alarms and lost one bug, whose vulnerable and fixed releases look the same
+in the code that triage is shown. The test was only partly blind: file names were visible, and the
+rule results for each package had been seen earlier in the session. The sample is too small for a
+general claim. The proof stage was not run on these cases, and token costs were not measured.
+
 **Correction.** An earlier version of this file reported 70% detection and 60% false positives. That
 eval counted a match anywhere in the package, so matches unrelated to the bug were scored as
 detections. The numbers above replace it.
@@ -70,14 +84,10 @@ tests plus the Docker-backed prove/sandbox integration tests) and exits non-zero
 
 ## What is not done, and what is not yet measured
 
-- **The full-pipeline held-out numbers need the paid API.** `vh eval` measures the rule layer
-  without a model. Measuring how much triage + prove cut the matches that remain after a fix,
-  and the "LLM alone" baseline, requires running the model on ~20 held-out package-versions. In
-  this session the model ran in `manual` mode (answers written by hand for the single mistune
-  case), which cannot produce an unbiased held-out measurement. Running the real model on the
-  held-out set, and triaging the 270 open candidates for a ranked review list, is the next step and
-  needs approval for the API cost (and gives real token/cost figures, which `manual` mode leaves
-  NULL).
+- **The full pipeline has not been measured on the held-out set.** Rules and triage have been. The
+  proof stage, an "LLM alone" baseline, and token costs have not.
+- **The 270 open candidates have no recorded triage verdicts.** They are unconfirmed rule matches,
+  not vulnerabilities, and there is no ranked list of them yet.
 - **Patch tests before/after are reported as `unavailable`.** The sandbox image has no test runner
   or test dependencies, so the package's own suite is not run across the fix. The gate relies on the
   attack battery instead. Running the suite would need per-package test dependencies in the image.
