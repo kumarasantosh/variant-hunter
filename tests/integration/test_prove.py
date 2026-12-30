@@ -99,7 +99,9 @@ def test_proof_with_a_bad_normal_case_is_rejected(
 def test_untraceable_effects_are_inconclusive(
     sandbox: DockerSandbox, image: Image, attack: str
 ) -> None:
+    # A short limit: these cases never finish by themselves.
+    quick = DockerSandbox(sandbox.config.model_copy(update={"run_timeout_s": 9.0}))
     result: ProofResult = prove(
-        sandbox, image("vulnerable_app"), plan("vulnerable_app", attack=attack)
+        quick, image("vulnerable_app"), plan("vulnerable_app", attack=attack)
     )
     assert result.verdict is Verdict.INCONCLUSIVE, result.reason
