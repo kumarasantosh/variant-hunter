@@ -78,7 +78,7 @@ Each stage saves its result, so a failed run resumes without repeating finished 
 | Scanner | Semgrep Community Edition | Readable rules, quick to iterate |
 | Python parsing | Built-in `ast` | Finds functions, imports and callers |
 | Sandbox | Docker | Available on Mac and Linux |
-| LLM | Provider interface: `claude` (paid API), `manual` (answer files) and `fake` (tests) | Model names live in config, and every answer passes the same checks |
+| LLM | Provider interface: a paid API, `manual` (answer files) and `fake` (tests) | Model names live in config, and every answer passes the same checks |
 | Tests | pytest, Ruff, mypy | Standard quality checks |
 | CI | GitHub Actions | Runs offline tests on every push |
 
@@ -396,7 +396,7 @@ variant-hunter/
     cli.py  config.py  models.py  db.py
     ingest.py  learn.py  corpus.py  scan.py
     triage.py  prove.py  patch.py  report.py  evaluate.py
-    llm/       base.py  claude.py  fake.py  prompts/
+    llm/       base.py  factory.py  one file per provider  prompts/
     sandbox/   docker.py  runner.py  Dockerfile
   tests/
     unit/  integration/

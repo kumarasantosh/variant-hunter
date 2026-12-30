@@ -56,8 +56,8 @@ The learned rules did better on this sample, but the intervals overlap, so ten c
 that they are better in general. They miss half of the bugs.
 
 **Rules plus triage.** The 8 matches at a real bug were shuffled and judged from the code alone, and
-the answers were saved before the key was opened. Triage was done by Claude in a coding session, not
-by the API.
+the answers were saved before the key was opened. Triage was done by an AI model in a coding
+session, not by the API.
 
 | Stage | Bugs found | Fixed releases still flagged |
 | --- | --- | --- |

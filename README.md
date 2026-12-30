@@ -48,10 +48,9 @@ uv run vh setup   # builds the sandbox base image in the vh VM
 The traversal judgements come from an LLM behind an interface with three providers, chosen in
 `config.toml`:
 
-- `claude` — the Claude API, model `claude-opus-5-6`. Authenticate with
-  `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`
-  Opus 5.6 needs 30-day data retention. A run reserves the worst-case cost before each call and
-  stops before it can exceed the configured budget; pass `--yes` to approve paid calls.
+- A paid API. `config.example.toml` gives its setting name, model and sign-in steps. A run reserves
+  the worst-case cost before each call and stops before it can exceed the configured budget; pass
+  `--yes` to approve paid calls.
 - `manual` — the tool writes each question to `data/llm/questions/<stage>/` and reads the answer
   from `data/llm/answers/`. Used when no API key is available.
 - `fake` — canned answers, for tests.

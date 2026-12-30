@@ -15,7 +15,8 @@ build_timeout_s = 300
 output_limit_bytes = 1000000
 
 [llm]
-# "claude" calls the paid API and asks before the first call.
+# "claude" calls the paid API and asks before the first call. Sign in with `ant auth login` or set
+# ANTHROPIC_API_KEY. The default model needs 30-day data retention.
 # "manual" writes each question to data/llm/questions and reads data/llm/answers.
 # "fake" makes no calls and has no answers; tests use it.
 provider = "manual"

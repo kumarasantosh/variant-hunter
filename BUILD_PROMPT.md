@@ -3,7 +3,7 @@
 How to use this:
 
 1. Move this folder out of the current repository, so the project gets its own Git history.
-2. Open the folder in Claude Code. Keep `ARCHITECTURE.md` in it.
+2. Open the folder in an AI coding assistant. Keep `ARCHITECTURE.md` in it.
 3. Start Docker.
 4. Paste the main prompt below. It builds phases 0 and 1, then stops.
 5. Use the follow-up prompt for each later phase.
