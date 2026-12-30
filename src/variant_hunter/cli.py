@@ -1,5 +1,7 @@
 """Command line entry point."""
 
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated
 
@@ -11,6 +13,9 @@ from variant_hunter.db import connect
 from variant_hunter.doctor import run_checks
 from variant_hunter.http import Client, FetchError
 from variant_hunter.ingest import ingest as run_ingest
+from variant_hunter.learn import learn_one, learnable, require_dev, safe_code
+from variant_hunter.learn import save as save_rule
+from variant_hunter.llm import LLM, BudgetExceeded, LLMError, NeedsAnswer, make_llm
 from variant_hunter.log import setup_logging
 from variant_hunter.models import ProofPlan
 from variant_hunter.prove import Verdict
@@ -122,3 +127,56 @@ def ingest(
         conn.close()
     for name, count in counts.most_common():
         typer.echo(f"{count:4}  {name}")
+
+
+def _llm(config: Config, calls: int, yes: bool) -> LLM:
+    """Build the model client. A paid provider needs a clear yes before the first call."""
+    try:
+        llm = make_llm(config)
+    except LLMError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(2) from error
+    if config.llm.provider == "claude" and not yes:
+        most = min(
+            llm.cost(20_000, config.llm.max_output_tokens) * calls, config.llm.run_budget_usd
+        )
+        typer.echo(f"Up to {calls} calls to {config.llm.model}, about ${most:.2f} at most.")
+        typer.confirm("Make these paid calls?", abort=True)
+    return llm
+
+
+@app.command()
+def learn(
+    ctx: typer.Context,
+    advisory: Annotated[str | None, typer.Argument(help="GHSA id. Omit for all")] = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Approve paid API calls")] = False,
+) -> None:
+    """Turn fixed bugs into Semgrep rules and keep the ones that pass every gate."""
+    config: Config = ctx.obj
+    conn = connect(config.db_path)
+    try:
+        if advisory:
+            require_dev(conn, advisory)
+        wanted = [advisory] if advisory else learnable(conn)
+        llm = _llm(config, len(wanted) * 3, yes)
+        safe = safe_code(config.data_dir / "safe")
+        root = config.data_dir / "advisories"
+        counts: Counter[str] = Counter()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            jobs = {item: pool.submit(learn_one, llm, root, item, safe) for item in wanted}
+        for item, job in jobs.items():
+            try:
+                outcome, pattern, rule = job.result()
+            except (NeedsAnswer, BudgetExceeded) as error:
+                counts["waiting"] += 1
+                typer.echo(f"waiting   {item}  {error}")
+                continue
+            save_rule(conn, outcome, pattern, rule)
+            counts[outcome.status] += 1
+            typer.echo(f"{outcome.status:9} {item}  attempts={outcome.attempts}  {outcome.reason}")
+        typer.echo(", ".join(f"{count} {name}" for name, count in counts.most_common()))
+    except (LookupError, PermissionError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    finally:
+        conn.close()

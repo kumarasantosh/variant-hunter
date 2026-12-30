@@ -15,10 +15,14 @@ build_timeout_s = 300
 output_limit_bytes = 1000000
 
 [llm]
-# "fake" makes no network calls.
-provider = "fake"
-model = ""
-max_output_tokens = 8000
+# "claude" calls the paid API and asks before the first call.
+# "manual" writes each question to data/llm/questions and reads data/llm/answers.
+# "fake" makes no calls and has no answers; tests use it.
+provider = "manual"
+# For "manual", say who answers, because results show this label.
+model = "claude-opus-5-6"
+max_output_tokens = 16000
 run_budget_usd = 5.0
-input_usd_per_mtok = 0.0
-output_usd_per_mtok = 0.0
+# Check current prices before a paid run. Dollars per million tokens.
+input_usd_per_mtok = 4.0
+output_usd_per_mtok = 20.0

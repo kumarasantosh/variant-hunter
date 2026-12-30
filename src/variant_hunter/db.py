@@ -8,7 +8,7 @@ from pathlib import Path
 
 from variant_hunter.states import Actor, State, check_transition
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _STATES = ", ".join(f"'{state}'" for state in State)
 
@@ -40,6 +40,14 @@ CREATE TABLE package (
   repo_url TEXT,
   UNIQUE (name, version)
 );
+CREATE TABLE scan (
+  package_id INTEGER PRIMARY KEY REFERENCES package(id),
+  files INTEGER NOT NULL,
+  matches INTEGER NOT NULL,
+  excluded INTEGER NOT NULL,  -- matches in tests, docs, examples and vendored code
+  errors INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE finding (
   id INTEGER PRIMARY KEY,
   fingerprint TEXT NOT NULL UNIQUE,
@@ -47,6 +55,8 @@ CREATE TABLE finding (
   package_id INTEGER NOT NULL REFERENCES package(id),
   file TEXT NOT NULL,
   line INTEGER NOT NULL,
+  function TEXT NOT NULL,
+  sink TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'candidate' CHECK (state IN ({_STATES})),
   triage_json TEXT,
   known_id TEXT
@@ -56,6 +66,7 @@ CREATE TABLE attempt (
   finding_id INTEGER NOT NULL REFERENCES finding(id),
   kind TEXT NOT NULL CHECK (kind IN ('proof', 'patch')),
   result TEXT NOT NULL,
+  reason TEXT NOT NULL,
   artifact_path TEXT,
   created_at TEXT NOT NULL
 );
@@ -76,10 +87,11 @@ BEGIN SELECT RAISE(ABORT, 'state_log is append-only'); END;
 CREATE TABLE llm_call (
   id INTEGER PRIMARY KEY,
   stage TEXT NOT NULL,
+  provider TEXT NOT NULL,
   model TEXT NOT NULL,
   prompt_hash TEXT NOT NULL,
-  input_tokens INTEGER NOT NULL,
-  output_tokens INTEGER NOT NULL,
+  input_tokens INTEGER,  -- NULL when the provider cannot measure them
+  output_tokens INTEGER,
   created_at TEXT NOT NULL
 );
 """

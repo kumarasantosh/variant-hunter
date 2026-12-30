@@ -31,8 +31,8 @@ def conn(tmp_path: Path) -> Iterator[sqlite3.Connection]:
     )
     connection.execute("INSERT INTO package (id, name, version, sha256) VALUES (1, 'p', '1', 'x')")
     connection.execute(
-        "INSERT INTO finding (id, fingerprint, rule_id, package_id, file, line)"
-        " VALUES (1, 'f', 'R', 1, 'a.py', 1)"
+        "INSERT INTO finding (id, fingerprint, rule_id, package_id, file, line, function, sink)"
+        " VALUES (1, 'f', 'R', 1, 'a.py', 1, 'f', 'open(p)')"
     )
     yield connection
     connection.close()

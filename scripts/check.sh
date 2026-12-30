@@ -13,7 +13,7 @@ start() {
 start format uv run ruff format --check .
 start lint uv run ruff check .
 start types uv run mypy
-start unit uv run pytest -q -p no:cacheprovider -m "not docker"
+start unit uv run pytest -q -n 4 -p no:cacheprovider -m "not docker"
 start prove uv run pytest -q -p no:cacheprovider tests/integration/test_prove.py
 start sandbox uv run pytest -q -p no:cacheprovider -m "not exclusive" tests/integration/test_sandbox.py
 wait

@@ -20,13 +20,14 @@ def test_foreign_keys_and_state_values_are_enforced(tmp_path: Path) -> None:
     conn = connect(tmp_path / "test.db")
     with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
         conn.execute(
-            "INSERT INTO finding (fingerprint, rule_id, package_id, file, line)"
-            " VALUES ('f', 'missing', 1, 'a.py', 1)"
+            "INSERT INTO finding (fingerprint, rule_id, package_id, file, line, function, sink)"
+            " VALUES ('f', 'missing', 1, 'a.py', 1, 'f', 'open(p)')"
         )
     with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
         conn.execute(
-            "INSERT INTO finding (fingerprint, rule_id, package_id, file, line, state)"
-            " VALUES ('f', 'missing', 1, 'a.py', 1, 'nonsense')"
+            "INSERT INTO finding (fingerprint, rule_id, package_id, file, line, function, sink,"
+            " state)"
+            " VALUES ('f', 'missing', 1, 'a.py', 1, 'f', 'open(p)', 'nonsense')"
         )
     conn.close()
 

@@ -26,4 +26,4 @@ jobs:
       - run: uv run ruff check .
       - run: uv run mypy
       # Sandbox tests need Docker and a built base image, so they run locally.
-      - run: uv run pytest -m "not docker"
+      - run: uv run pytest -n auto -m "not docker"
