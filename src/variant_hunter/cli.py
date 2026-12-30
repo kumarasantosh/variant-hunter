@@ -7,12 +7,17 @@ import typer
 
 from variant_hunter import __version__
 from variant_hunter.config import Config, ConfigError, load_config
+from variant_hunter.db import connect
 from variant_hunter.doctor import run_checks
+from variant_hunter.http import Client, FetchError
+from variant_hunter.ingest import ingest as run_ingest
 from variant_hunter.log import setup_logging
 from variant_hunter.models import ProofPlan
 from variant_hunter.prove import Verdict
 from variant_hunter.prove import prove as run_proof
 from variant_hunter.sandbox.docker import DockerSandbox, SandboxError
+
+MANIFEST = Path("benchmark/manifest.json")
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False)
 
@@ -96,3 +101,24 @@ def demo(
         typer.echo(f"  run {number}: container {name[:15]}")
     if result.verdict is not Verdict.PROVEN:
         raise typer.Exit(1)
+
+
+@app.command()
+def ingest(
+    ctx: typer.Context,
+    limit: Annotated[int, typer.Option(min=1, max=2000)] = 100,
+    cutoff: Annotated[str, typer.Option(help="First publish date that is held out")] = "2026-11-01",
+) -> None:
+    """Download advisories and the code before and after each fix."""
+    config: Config = ctx.obj
+    client = Client(config.data_dir / "cache")
+    conn = connect(config.db_path)
+    try:
+        counts = run_ingest(conn, client, config.data_dir / "advisories", MANIFEST, limit, cutoff)
+    except (FetchError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    finally:
+        conn.close()
+    for name, count in counts.most_common():
+        typer.echo(f"{count:4}  {name}")
